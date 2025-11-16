@@ -1,7 +1,6 @@
-import React, { useState, useReducer } from "react";
+import React, { useState, useReducer, useEffect } from "react";
 import {
   CheckCircle,
-  Circle,
   ChevronUp,
   ChevronDown,
   Trash2,
@@ -9,6 +8,33 @@ import {
   Plus,
   X,
 } from "lucide-react";
+import { initializeApp } from "firebase/app";
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  getDocs,
+  query,
+  orderBy,
+  onSnapshot,
+  serverTimestamp,
+} from "firebase/firestore";
+
+// ============================================================================
+// FIREBASE CONFIG (ersetze mit deinen Werten)
+// ============================================================================
+
+const firebaseConfig = {
+  apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
+  authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.REACT_APP_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.REACT_APP_FIREBASE_APP_ID
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
 
 // ============================================================================
 // TYPES AND INTERFACES
@@ -111,22 +137,13 @@ const Commands = {
     date: string,
     description: string
   ): Event[] => {
-    if (!title || !title.trim()) {
+    if (!title || !title.trim())
       throw new CommandError("Title cannot be empty");
-    }
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))
       throw new CommandError("Invalid date format");
-    }
-
     const habitId = state.nextHabitId;
     return [
-      {
-        type: EventTypes.HABIT_ADDED,
-        habitId,
-        title,
-        date,
-        description,
-      },
+      { type: EventTypes.HABIT_ADDED, habitId, title, date, description },
     ];
   },
 
@@ -137,13 +154,10 @@ const Commands = {
     description: string
   ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
-    if (!habit) {
+    if (!habit)
       throw new CommandError(`Habit with id ${habitId} does not exist`);
-    }
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))
       throw new CommandError("Invalid date format");
-    }
-
     const activityId = habit.nextActivityId;
     return [
       {
@@ -156,96 +170,36 @@ const Commands = {
     ];
   },
 
-  ChangePriority: (
-    state: State,
-    habitId: number,
-    referenceId: number,
-    placement: "before" | "after"
-  ): Event[] => {
-    const habitIndex = state.habits.findIndex((h) => h.id === habitId);
-    const refIndex = state.habits.findIndex((h) => h.id === referenceId);
-
-    if (habitIndex === -1 || refIndex === -1) {
-      throw new CommandError("Habit not found");
-    }
-
-    if (habitId === referenceId) {
-      throw new CommandError("Cannot change priority relative to itself");
-    }
-
-    let newPosition: number;
-    if (placement === "before") {
-      newPosition = refIndex;
-    } else {
-      newPosition = refIndex + 1;
-    }
-
-    if (habitIndex < newPosition) newPosition--;
-
-    if (habitIndex === newPosition) {
-      throw new CommandError("No change in position");
-    }
-
-    return [
-      {
-        type: EventTypes.HABIT_PRIORITY_CHANGED,
-        habitId,
-        oldPosition: habitIndex,
-        newPosition,
-      },
-    ];
-  },
-
   MovePriorityUp: (state: State, habitId: number): Event[] => {
-    const habitIndex = state.habits.findIndex((h) => h.id === habitId);
-    if (habitIndex === -1) {
-      throw new CommandError("Habit not found");
-    }
-    if (habitIndex === 0) {
-      return []; // Idempotent - already at top
-    }
-
+    const i = state.habits.findIndex((h) => h.id === habitId);
+    if (i <= 0) return [];
     return [
       {
         type: EventTypes.HABIT_PRIORITY_CHANGED,
         habitId,
-        oldPosition: habitIndex,
-        newPosition: habitIndex - 1,
+        oldPosition: i,
+        newPosition: i - 1,
       },
     ];
   },
 
   MovePriorityDown: (state: State, habitId: number): Event[] => {
-    const habitIndex = state.habits.findIndex((h) => h.id === habitId);
-    if (habitIndex === -1) {
-      throw new CommandError("Habit not found");
-    }
-    if (habitIndex === state.habits.length - 1) {
-      return []; // Idempotent - already at bottom
-    }
-
+    const i = state.habits.findIndex((h) => h.id === habitId);
+    if (i < 0 || i >= state.habits.length - 1) return [];
     return [
       {
         type: EventTypes.HABIT_PRIORITY_CHANGED,
         habitId,
-        oldPosition: habitIndex,
-        newPosition: habitIndex + 1,
+        oldPosition: i,
+        newPosition: i + 1,
       },
     ];
   },
 
   DeleteHabit: (state: State, habitId: number): Event[] => {
-    const habit = state.habits.find((h) => h.id === habitId);
-    if (!habit) {
-      return []; // Idempotent
-    }
-
-    return [
-      {
-        type: EventTypes.HABIT_DELETED,
-        habitId,
-      },
-    ];
+    return state.habits.some((h) => h.id === habitId)
+      ? [{ type: EventTypes.HABIT_DELETED, habitId }]
+      : [];
   },
 
   DeleteActivity: (
@@ -254,22 +208,8 @@ const Commands = {
     activityId: number
   ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
-    if (!habit) {
-      return []; // Idempotent
-    }
-
-    const activity = habit.activities.find((a) => a.id === activityId);
-    if (!activity) {
-      return []; // Idempotent
-    }
-
-    return [
-      {
-        type: EventTypes.ACTIVITY_DELETED,
-        habitId,
-        activityId,
-      },
-    ];
+    if (!habit || !habit.activities.some((a) => a.id === activityId)) return [];
+    return [{ type: EventTypes.ACTIVITY_DELETED, habitId, activityId }];
   },
 
   ChangeHabitDescription: (
@@ -278,14 +218,7 @@ const Commands = {
     newDescription: string
   ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
-    if (!habit) {
-      throw new CommandError("Habit not found");
-    }
-
-    if (habit.description === newDescription) {
-      return []; // Idempotent
-    }
-
+    if (!habit || habit.description === newDescription) return [];
     return [
       {
         type: EventTypes.HABIT_DESCRIPTION_CHANGED,
@@ -302,18 +235,7 @@ const Commands = {
     newTitle: string
   ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
-    if (!habit) {
-      throw new CommandError("Habit not found");
-    }
-
-    if (!newTitle || !newTitle.trim()) {
-      throw new CommandError("Title cannot be empty");
-    }
-
-    if (habit.title === newTitle) {
-      return []; // Idempotent
-    }
-
+    if (!habit || !newTitle?.trim() || habit.title === newTitle) return [];
     return [
       {
         type: EventTypes.HABIT_TITLE_CHANGED,
@@ -331,19 +253,8 @@ const Commands = {
     newDescription: string
   ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
-    if (!habit) {
-      throw new CommandError("Habit not found");
-    }
-
-    const activity = habit.activities.find((a) => a.id === activityId);
-    if (!activity) {
-      throw new CommandError("Activity not found");
-    }
-
-    if (activity.description === newDescription) {
-      return []; // Idempotent
-    }
-
+    const activity = habit?.activities.find((a) => a.id === activityId);
+    if (!activity || activity.description === newDescription) return [];
     return [
       {
         type: EventTypes.ACTIVITY_DESCRIPTION_CHANGED,
@@ -357,14 +268,10 @@ const Commands = {
 };
 
 // ============================================================================
-// EVENT STORE & PROJECTOR
+// PROJECTOR
 // ============================================================================
 
-const initialState: State = {
-  habits: [],
-  nextHabitId: 1,
-  eventLog: [],
-};
+const initialState: State = { habits: [], nextHabitId: 1, eventLog: [] };
 
 function projectEvent(state: State, event: Event): State {
   const newState = { ...state, eventLog: [...state.eventLog, event] };
@@ -410,8 +317,8 @@ function projectEvent(state: State, event: Event): State {
 
     case EventTypes.HABIT_PRIORITY_CHANGED:
       const habits = [...newState.habits];
-      const [habit] = habits.splice(event.oldPosition, 1);
-      habits.splice(event.newPosition, 0, habit);
+      const [moved] = habits.splice(event.oldPosition, 1);
+      habits.splice(event.newPosition, 0, moved);
       return { ...newState, habits };
 
     case EventTypes.HABIT_DELETED:
@@ -475,15 +382,33 @@ function projectEvent(state: State, event: Event): State {
   }
 }
 
-type Action = { type: "EXECUTE_COMMAND"; command: (state: State) => Event[] };
+// ============================================================================
+// REDUCER WITH FIRESTORE PERSISTENCE
+// ============================================================================
+
+type Action =
+  | { type: "EXECUTE_COMMAND"; command: (state: State) => Event[] }
+  | { type: "REPLAY"; events: Event[] };
 
 function reducer(state: State, action: Action): State {
+  if (action.type === "REPLAY") {
+    let s = initialState;
+    action.events.forEach((e) => {
+      s = projectEvent(s, e);
+    });
+    return s;
+  }
+
   if (action.type === "EXECUTE_COMMAND") {
     try {
       const events = action.command(state);
       let newState = state;
-      events.forEach((event) => {
+      events.forEach(async (event) => {
         newState = projectEvent(newState, event);
+        await addDoc(collection(db, "events"), {
+          ...event,
+          timestamp: serverTimestamp(),
+        });
       });
       return newState;
     } catch (error) {
@@ -498,7 +423,7 @@ function reducer(state: State, action: Action): State {
 }
 
 // ============================================================================
-// UI COMPONENTS
+// MAIN COMPONENT
 // ============================================================================
 
 export default function HabitTracker() {
@@ -507,16 +432,31 @@ export default function HabitTracker() {
   const [editingHabit, setEditingHabit] = useState<number | null>(null);
   const [showEventLog, setShowEventLog] = useState(false);
 
-  const executeCommand = (commandFn: (state: State) => Event[]) => {
-    dispatch({ type: "EXECUTE_COMMAND", command: commandFn });
+  // Load & subscribe to events
+  useEffect(() => {
+    const q = query(collection(db, "events"), orderBy("timestamp"));
+    const unsub = onSnapshot(q, (snap) => {
+      const loaded: Event[] = [];
+      snap.forEach((doc) => {
+        const data = doc.data();
+        // Remove timestamp for projection
+        const { timestamp, ...event } = data;
+        loaded.push(event as Event);
+      });
+      dispatch({ type: "REPLAY", events: loaded });
+    });
+    return unsub;
+  }, []);
+
+  const executeCommand = (cmd: (s: State) => Event[]) => {
+    dispatch({ type: "EXECUTE_COMMAND", command: cmd });
   };
 
   const addHabit = () => {
     if (!newHabit.title.trim()) return;
-
-    executeCommand((state) =>
+    executeCommand((s) =>
       Commands.AddHabit(
-        state,
+        s,
         newHabit.title,
         new Date().toISOString().split("T")[0],
         newHabit.description
@@ -526,9 +466,9 @@ export default function HabitTracker() {
   };
 
   const addActivity = (habitId: number) => {
-    executeCommand((state) =>
+    executeCommand((s) =>
       Commands.AddActivity(
-        state,
+        s,
         habitId,
         new Date().toISOString().split("T")[0],
         "Completed"
@@ -544,7 +484,7 @@ export default function HabitTracker() {
             <h1 className="text-3xl font-bold text-gray-800">Habit Tracker</h1>
             <button
               onClick={() => setShowEventLog(!showEventLog)}
-              className="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+              className="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700"
             >
               {showEventLog ? "Hide" : "Show"} Event Log (
               {state.eventLog.length})
@@ -579,7 +519,7 @@ export default function HabitTracker() {
               />
               <button
                 onClick={addHabit}
-                className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2"
+                className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center justify-center gap-2"
               >
                 <Plus size={20} /> Add Habit
               </button>
@@ -603,39 +543,29 @@ export default function HabitTracker() {
                       <input
                         type="text"
                         defaultValue={habit.title}
+                        autoFocus
                         onBlur={(e) => {
-                          executeCommand((state) =>
+                          executeCommand((s) =>
                             Commands.ChangeHabitTitle(
-                              state,
+                              s,
                               habit.id,
                               e.target.value
                             )
                           );
                           setEditingHabit(null);
                         }}
-                        onKeyPress={(
-                          e: React.KeyboardEvent<HTMLInputElement>
-                        ) => {
-                          if (e.key === "Enter") {
-                            executeCommand((state) =>
-                              Commands.ChangeHabitTitle(
-                                state,
-                                habit.id,
-                                e.currentTarget.value
-                              )
-                            );
-                            setEditingHabit(null);
-                          }
-                        }}
-                        autoFocus
+                        onKeyPress={(e) =>
+                          e.key === "Enter" &&
+                          (e.target as HTMLInputElement).blur()
+                        }
                         className="w-full px-3 py-2 border border-indigo-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                       <textarea
                         defaultValue={habit.description}
                         onBlur={(e) => {
-                          executeCommand((state) =>
+                          executeCommand((s) =>
                             Commands.ChangeHabitDescription(
-                              state,
+                              s,
                               habit.id,
                               e.target.value
                             )
@@ -666,12 +596,11 @@ export default function HabitTracker() {
                             Created: {habit.date}
                           </p>
                         </div>
-
                         <div className="flex gap-2">
                           <button
                             onClick={() =>
-                              executeCommand((state) =>
-                                Commands.MovePriorityUp(state, habit.id)
+                              executeCommand((s) =>
+                                Commands.MovePriorityUp(s, habit.id)
                               )
                             }
                             disabled={index === 0}
@@ -682,8 +611,8 @@ export default function HabitTracker() {
                           </button>
                           <button
                             onClick={() =>
-                              executeCommand((state) =>
-                                Commands.MovePriorityDown(state, habit.id)
+                              executeCommand((s) =>
+                                Commands.MovePriorityDown(s, habit.id)
                               )
                             }
                             disabled={index === state.habits.length - 1}
@@ -701,8 +630,8 @@ export default function HabitTracker() {
                           </button>
                           <button
                             onClick={() =>
-                              executeCommand((state) =>
-                                Commands.DeleteHabit(state, habit.id)
+                              executeCommand((s) =>
+                                Commands.DeleteHabit(s, habit.id)
                               )
                             }
                             className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
@@ -713,7 +642,6 @@ export default function HabitTracker() {
                         </div>
                       </div>
 
-                      {/* Activities */}
                       <div className="ml-8 mt-4">
                         <div className="flex items-center justify-between mb-2">
                           <h4 className="text-sm font-semibold text-gray-700">
@@ -721,12 +649,11 @@ export default function HabitTracker() {
                           </h4>
                           <button
                             onClick={() => addActivity(habit.id)}
-                            className="px-3 py-1 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors flex items-center gap-1"
+                            className="px-3 py-1 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 flex items-center gap-1"
                           >
                             <Plus size={16} /> Log Activity
                           </button>
                         </div>
-
                         {habit.activities.length === 0 ? (
                           <p className="text-sm text-gray-500 italic">
                             No activities logged yet
@@ -752,9 +679,9 @@ export default function HabitTracker() {
                                 </div>
                                 <button
                                   onClick={() =>
-                                    executeCommand((state) =>
+                                    executeCommand((s) =>
                                       Commands.DeleteActivity(
-                                        state,
+                                        s,
                                         habit.id,
                                         activity.id
                                       )
@@ -782,13 +709,13 @@ export default function HabitTracker() {
           <div className="bg-white rounded-xl shadow-lg p-6">
             <h2 className="text-2xl font-bold text-gray-800 mb-4">Event Log</h2>
             <div className="space-y-2 max-h-96 overflow-y-auto">
-              {state.eventLog.map((event, index) => (
+              {state.eventLog.map((event, i) => (
                 <div
-                  key={index}
+                  key={i}
                   className="bg-gray-50 rounded p-3 text-sm font-mono"
                 >
                   <div className="font-semibold text-indigo-600 mb-1">
-                    #{index + 1}: {event.type}
+                    #{i + 1}: {event.type}
                   </div>
                   <pre className="text-xs text-gray-600 overflow-x-auto">
                     {JSON.stringify(event, null, 2)}
