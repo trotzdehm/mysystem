@@ -11,6 +11,74 @@ import {
 } from "lucide-react";
 
 // ============================================================================
+// TYPES AND INTERFACES
+// ============================================================================
+
+interface Habit {
+  id: number;
+  title: string;
+  date: string;
+  description: string;
+  activities: Activity[];
+  nextActivityId: number;
+}
+
+interface Activity {
+  id: number;
+  date: string;
+  description: string;
+}
+
+interface State {
+  habits: Habit[];
+  nextHabitId: number;
+  eventLog: Event[];
+}
+
+type Event =
+  | {
+      type: "HabitAdded";
+      habitId: number;
+      title: string;
+      date: string;
+      description: string;
+    }
+  | {
+      type: "ActivityAdded";
+      habitId: number;
+      activityId: number;
+      date: string;
+      description: string;
+    }
+  | {
+      type: "HabitPriorityChanged";
+      habitId: number;
+      oldPosition: number;
+      newPosition: number;
+    }
+  | { type: "HabitDeleted"; habitId: number }
+  | { type: "ActivityDeleted"; habitId: number; activityId: number }
+  | {
+      type: "HabitDescriptionChanged";
+      habitId: number;
+      oldDescription: string;
+      newDescription: string;
+    }
+  | {
+      type: "HabitTitleChanged";
+      habitId: number;
+      oldTitle: string;
+      newTitle: string;
+    }
+  | {
+      type: "ActivityDescriptionChanged";
+      habitId: number;
+      activityId: number;
+      oldDescription: string;
+      newDescription: string;
+    };
+
+// ============================================================================
 // EVENT TYPES
 // ============================================================================
 
@@ -23,21 +91,26 @@ const EventTypes = {
   HABIT_DESCRIPTION_CHANGED: "HabitDescriptionChanged",
   HABIT_TITLE_CHANGED: "HabitTitleChanged",
   ACTIVITY_DESCRIPTION_CHANGED: "ActivityDescriptionChanged",
-};
+} as const;
 
 // ============================================================================
 // COMMAND HANDLERS
 // ============================================================================
 
 class CommandError extends Error {
-  constructor(message) {
+  constructor(message: string) {
     super(message);
     this.name = "CommandError";
   }
 }
 
 const Commands = {
-  AddHabit: (state, title, date, description) => {
+  AddHabit: (
+    state: State,
+    title: string,
+    date: string,
+    description: string
+  ): Event[] => {
     if (!title || !title.trim()) {
       throw new CommandError("Title cannot be empty");
     }
@@ -57,7 +130,12 @@ const Commands = {
     ];
   },
 
-  AddActivity: (state, habitId, date, description) => {
+  AddActivity: (
+    state: State,
+    habitId: number,
+    date: string,
+    description: string
+  ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
     if (!habit) {
       throw new CommandError(`Habit with id ${habitId} does not exist`);
@@ -78,7 +156,12 @@ const Commands = {
     ];
   },
 
-  ChangePriority: (state, habitId, referenceId, placement) => {
+  ChangePriority: (
+    state: State,
+    habitId: number,
+    referenceId: number,
+    placement: "before" | "after"
+  ): Event[] => {
     const habitIndex = state.habits.findIndex((h) => h.id === habitId);
     const refIndex = state.habits.findIndex((h) => h.id === referenceId);
 
@@ -90,7 +173,7 @@ const Commands = {
       throw new CommandError("Cannot change priority relative to itself");
     }
 
-    let newPosition;
+    let newPosition: number;
     if (placement === "before") {
       newPosition = refIndex;
     } else {
@@ -113,7 +196,7 @@ const Commands = {
     ];
   },
 
-  MovePriorityUp: (state, habitId) => {
+  MovePriorityUp: (state: State, habitId: number): Event[] => {
     const habitIndex = state.habits.findIndex((h) => h.id === habitId);
     if (habitIndex === -1) {
       throw new CommandError("Habit not found");
@@ -132,7 +215,7 @@ const Commands = {
     ];
   },
 
-  MovePriorityDown: (state, habitId) => {
+  MovePriorityDown: (state: State, habitId: number): Event[] => {
     const habitIndex = state.habits.findIndex((h) => h.id === habitId);
     if (habitIndex === -1) {
       throw new CommandError("Habit not found");
@@ -151,7 +234,7 @@ const Commands = {
     ];
   },
 
-  DeleteHabit: (state, habitId) => {
+  DeleteHabit: (state: State, habitId: number): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
     if (!habit) {
       return []; // Idempotent
@@ -165,7 +248,11 @@ const Commands = {
     ];
   },
 
-  DeleteActivity: (state, habitId, activityId) => {
+  DeleteActivity: (
+    state: State,
+    habitId: number,
+    activityId: number
+  ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
     if (!habit) {
       return []; // Idempotent
@@ -185,7 +272,11 @@ const Commands = {
     ];
   },
 
-  ChangeHabitDescription: (state, habitId, newDescription) => {
+  ChangeHabitDescription: (
+    state: State,
+    habitId: number,
+    newDescription: string
+  ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
     if (!habit) {
       throw new CommandError("Habit not found");
@@ -205,7 +296,11 @@ const Commands = {
     ];
   },
 
-  ChangeHabitTitle: (state, habitId, newTitle) => {
+  ChangeHabitTitle: (
+    state: State,
+    habitId: number,
+    newTitle: string
+  ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
     if (!habit) {
       throw new CommandError("Habit not found");
@@ -229,7 +324,12 @@ const Commands = {
     ];
   },
 
-  ChangeActivityDescription: (state, habitId, activityId, newDescription) => {
+  ChangeActivityDescription: (
+    state: State,
+    habitId: number,
+    activityId: number,
+    newDescription: string
+  ): Event[] => {
     const habit = state.habits.find((h) => h.id === habitId);
     if (!habit) {
       throw new CommandError("Habit not found");
@@ -260,13 +360,13 @@ const Commands = {
 // EVENT STORE & PROJECTOR
 // ============================================================================
 
-const initialState = {
+const initialState: State = {
   habits: [],
   nextHabitId: 1,
   eventLog: [],
 };
 
-function projectEvent(state, event) {
+function projectEvent(state: State, event: Event): State {
   const newState = { ...state, eventLog: [...state.eventLog, event] };
 
   switch (event.type) {
@@ -375,7 +475,9 @@ function projectEvent(state, event) {
   }
 }
 
-function reducer(state, action) {
+type Action = { type: "EXECUTE_COMMAND"; command: (state: State) => Event[] };
+
+function reducer(state: State, action: Action): State {
   if (action.type === "EXECUTE_COMMAND") {
     try {
       const events = action.command(state);
@@ -402,10 +504,10 @@ function reducer(state, action) {
 export default function HabitTracker() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [newHabit, setNewHabit] = useState({ title: "", description: "" });
-  const [editingHabit, setEditingHabit] = useState(null);
+  const [editingHabit, setEditingHabit] = useState<number | null>(null);
   const [showEventLog, setShowEventLog] = useState(false);
 
-  const executeCommand = (commandFn) => {
+  const executeCommand = (commandFn: (state: State) => Event[]) => {
     dispatch({ type: "EXECUTE_COMMAND", command: commandFn });
   };
 
@@ -423,7 +525,7 @@ export default function HabitTracker() {
     setNewHabit({ title: "", description: "" });
   };
 
-  const addActivity = (habitId) => {
+  const addActivity = (habitId: number) => {
     executeCommand((state) =>
       Commands.AddActivity(
         state,
@@ -511,13 +613,15 @@ export default function HabitTracker() {
                           );
                           setEditingHabit(null);
                         }}
-                        onKeyPress={(e) => {
+                        onKeyPress={(
+                          e: React.KeyboardEvent<HTMLInputElement>
+                        ) => {
                           if (e.key === "Enter") {
                             executeCommand((state) =>
                               Commands.ChangeHabitTitle(
                                 state,
                                 habit.id,
-                                e.target.value
+                                e.currentTarget.value
                               )
                             );
                             setEditingHabit(null);
@@ -538,7 +642,7 @@ export default function HabitTracker() {
                           );
                         }}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        rows="2"
+                        rows={2}
                       />
                     </div>
                   ) : (
